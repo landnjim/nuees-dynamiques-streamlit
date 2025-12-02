@@ -4,6 +4,15 @@ import matplotlib.pyplot as plt
 import streamlit as st
 
 # =========================
+#  Configuration Streamlit
+# =========================
+
+st.set_page_config(
+    page_title="Algorithme des nuées dynamiques",
+    layout="wide",
+)
+
+# =========================
 #  Classe DynamicClusters
 # =========================
 
@@ -144,91 +153,195 @@ class DynamicClusters:
 
 
 # =========================
-#  Interface Streamlit
+#  Interface utilisateur
 # =========================
 
 st.title("Algorithme des nuées dynamiques (Diday, 1971)")
 
-st.write("""
-Cette application permet d'appliquer l'algorithme des **nuées dynamiques** à un dataset 2D :
-- Chargement d'un fichier CSV,
-- Choix du nombre de clusters (K),
-- Choix du nombre d'étalons par cluster,
-- Visualisation des clusters et des étalons.
-""")
+st.markdown(
+    """
+Cette application applique l'algorithme des **nuées dynamiques** à un dataset 2D :
 
-uploaded_file = st.file_uploader("Téléverser un fichier CSV", type=["csv"])
+- Choix du **nombre de classes** \\(K\\),
+- Choix du **nombre d'étalons par classe**,
+- Visualisation des **clusters** et des **étalons**,
+- Résumé des clusters + export des résultats en CSV.
+
+"""
+)
+
+with st.expander("🧠 Rappel théorique (résumé)", expanded=False):
+    st.markdown(
+        r"""
+L'idée des nuées dynamiques :
+
+1. On choisit un nombre de classes \\(K\\) et, pour chaque classe \\(i\\), un ensemble d'**étalons** \\(E_i\\).
+2. Pour chaque point \\(x\\), on calcule sa **dissimilarité** à chaque classe :
+   \\[
+   D(x, E_i) = \\text{moyenne des distances au carré entre } x \\text{ et les étalons de } E_i.
+   \\]
+3. On affecte \\(x\\) à la classe \\(i\\) qui minimise \\(D(x,E_i)\\).
+4. On **met à jour les étalons** de chaque classe en choisissant les points les plus centraux (de type *medoids*).
+5. On répète jusqu'à stabilisation du critère :
+   \\[
+   S(L) = \\sum_x D(x, E_{L(x)}),
+   \\]
+   qui mesure la compacité globale de la partition.
+
+Comparé à *k-means*, les nuées dynamiques utilisent **plusieurs étalons par classe**, ce qui permet de mieux représenter des formes de clusters plus complexes.
+"""
+    )
+
+# =========== Sidebar : paramètres ===========
+
+st.sidebar.header("⚙️ Paramètres")
+
+uploaded_file = st.sidebar.file_uploader("Téléverser un fichier CSV", type=["csv"])
 
 if uploaded_file is not None:
     df = pd.read_csv(uploaded_file)
-    st.subheader("Aperçu du dataset")
-    st.write(df.head())
 
+    st.sidebar.subheader("Colonnes numériques")
     numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
 
     if len(numeric_cols) < 2:
         st.error("Le dataset doit contenir au moins 2 colonnes numériques.")
     else:
-        x_col = st.selectbox("Colonne pour l'axe X", numeric_cols, index=0)
-        y_col = st.selectbox(
+        x_col = st.sidebar.selectbox("Colonne pour l'axe X", numeric_cols, index=0)
+        y_col = st.sidebar.selectbox(
             "Colonne pour l'axe Y",
             numeric_cols,
-            index=1 if len(numeric_cols) > 1 else 0
+            index=1 if len(numeric_cols) > 1 else 0,
         )
 
-        X = df[[x_col, y_col]].values
-
-        n_clusters = st.number_input(
+        n_clusters = st.sidebar.number_input(
             "Nombre de clusters (K)", min_value=2, max_value=10, value=3, step=1
         )
-        n_prototypes = st.number_input(
+        n_prototypes = st.sidebar.number_input(
             "Nombre d'étalons par cluster", min_value=1, max_value=50, value=5, step=1
         )
-        max_iter = st.number_input(
-            "Nombre maximal d'itérations", min_value=10, max_value=1000, value=200, step=10
+        max_iter = st.sidebar.number_input(
+            "Nombre maximal d'itérations",
+            min_value=10,
+            max_value=1000,
+            value=200,
+            step=10,
+        )
+        tol = st.sidebar.number_input(
+            "Tolérance sur S(L)", min_value=1e-8, max_value=1e-1, value=1e-5, format="%.1e"
+        )
+        random_state = st.sidebar.number_input(
+            "Graine aléatoire (random_state)", min_value=0, max_value=10_000, value=0, step=1
         )
 
-        if st.button("Lancer le clustering"):
+        lancer = st.sidebar.button("🚀 Lancer le clustering")
+
+        st.subheader("Aperçu du dataset")
+        st.dataframe(df.head())
+
+        if lancer:
+            # =========================
+            #  Exécution de l'algorithme
+            # =========================
+            X = df[[x_col, y_col]].values
+
             model = DynamicClusters(
                 n_clusters=int(n_clusters),
                 n_prototypes=int(n_prototypes),
                 max_iter=int(max_iter),
-                tol=1e-5,
-                random_state=0,
-                verbose=False
+                tol=float(tol),
+                random_state=int(random_state),
+                verbose=False,
             )
 
             labels = model.fit_predict(X)
 
-            st.subheader("Résultats")
-            st.write(f"Inertie finale S(L) : **{model.inertia_:.4f}**")
+            # Enrichir le DataFrame avec le cluster
+            df_results = df.copy()
+            df_results["cluster"] = labels
 
-            for k, proto_idx in enumerate(model.prototype_indices_):
-                st.write(f"Cluster {k} : {len(proto_idx)} étalons")
+            # =========================
+            #  Affichage des résultats
+            # =========================
 
-            fig, ax = plt.subplots(figsize=(8, 6))
+            col_plot, col_stats = st.columns([2, 1])
 
-            # points
-            for k in range(model.n_clusters):
-                cluster_points = X[labels == k]
-                ax.scatter(cluster_points[:, 0], cluster_points[:, 1], label=f"Cluster {k}")
+            with col_plot:
+                st.subheader("Visualisation des clusters")
 
-            # étalons
-            for k, proto_idx in enumerate(model.prototype_indices_):
-                protos = X[proto_idx]
-                ax.scatter(
-                    protos[:, 0], protos[:, 1],
-                    marker="X", s=200,
-                    edgecolors="black", linewidths=1.5,
-                    label=f"Ét alons cluster {k}"
+                fig, ax = plt.subplots(figsize=(8, 6))
+
+                # points
+                for k in range(model.n_clusters):
+                    cluster_points = X[labels == k]
+                    ax.scatter(
+                        cluster_points[:, 0],
+                        cluster_points[:, 1],
+                        label=f"Cluster {k}",
+                        alpha=0.8,
+                    )
+
+                # étalons
+                for k, proto_idx in enumerate(model.prototype_indices_):
+                    protos = X[proto_idx]
+                    ax.scatter(
+                        protos[:, 0],
+                        protos[:, 1],
+                        marker="X",
+                        s=200,
+                        edgecolors="black",
+                        linewidths=1.5,
+                        label=f"Ét alons cluster {k}",
+                    )
+
+                ax.set_title("Nuées dynamiques sur le dataset")
+                ax.set_xlabel(x_col)
+                ax.set_ylabel(y_col)
+                ax.legend()
+                ax.grid(True)
+
+                st.pyplot(fig)
+
+            with col_stats:
+                st.subheader("Résumé des clusters")
+
+                st.markdown(f"**Inertie finale S(L)** : `{model.inertia_:.4f}`")
+
+                # Tableau récapitulatif par cluster
+                summary = (
+                    df_results.groupby("cluster")[[x_col, y_col]]
+                    .agg(["count", "mean"])
+                    .reset_index()
+                )
+                # Renommer les colonnes pour plus de lisibilité
+                summary.columns = [
+                    "cluster",
+                    f"{x_col}_count",
+                    f"{x_col}_mean",
+                    f"{y_col}_count",
+                    f"{y_col}_mean",
+                ]
+
+                st.dataframe(summary)
+
+                # Bouton de téléchargement des résultats
+                csv_bytes = df_results.to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    "📥 Télécharger les données avec clusters (CSV)",
+                    data=csv_bytes,
+                    file_name="resultats_nuees_dynamiques.csv",
+                    mime="text/csv",
                 )
 
-            ax.set_title("Nuées dynamiques")
-            ax.set_xlabel(x_col)
-            ax.set_ylabel(y_col)
-            ax.legend()
-            ax.grid(True)
+                st.markdown(
+                    """
+                    **Interprétation rapide :**
+                    - `*_count` = nombre de points dans le cluster,
+                    - `*_mean` = moyenne de la coordonnée dans ce cluster,
+                    - Une inertie S(L) plus faible signifie des clusters plus compacts
+                      (à nombre de clusters identique).
+                    """
+                )
 
-            st.pyplot(fig)
 else:
-    st.info("Veuillez téléverser un fichier CSV pour commencer.")
+    st.info("➡️ Téléversez un fichier CSV dans la barre latérale pour commencer.")
